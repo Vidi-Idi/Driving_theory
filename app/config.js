@@ -4,7 +4,7 @@
 // צרו פרויקט חינמי ב-Supabase (ראו README) ומלאו את שני הערכים הבאים.
 // כל עוד הם ריקים, האפליקציה רצה ב"מצב מקומי" (ללא סיסמה, הנתונים נשמרים בדפדפן בלבד).
 window.APP_CONFIG = {
-  SUPABASE_URL: "https://addputydygkimrjnbrir.supabase.co/rest/v1/",        // לדוגמה: "https://abcdxyz.supabase.co"
+  SUPABASE_URL: "https://addputydygkimrjnbrir.supabase.co",        // כתובת הבסיס בלבד, בלי /rest/v1
   SUPABASE_ANON_KEY: "sb_publishable_IxUOCwtZBtj192iwQli0NQ_Iq7CwpTo",   // המפתח הציבורי (anon / publishable) – בטוח לשים כאן
   // שמות משתמש הופכים מאחורי הקלעים לכתובת דוא"ל פיקטיבית: <שם>@<הדומיין הזה>
   USERNAME_EMAIL_DOMAIN: "drivingtheory.app",

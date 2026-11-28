@@ -5,7 +5,8 @@ const CFG = window.APP_CONFIG;
 const TOPICS = ["חוקי התנועה", "תמרורים", "בטיחות", "הכרת הרכב"];
 const TOPIC_ICON = { "חוקי התנועה": "⚖️", "תמרורים": "🛑", "בטיחות": "🦺", "הכרת הרכב": "🔧" };
 const LETTERS = ["א", "ב", "ג", "ד"];
-const SIGNS_BOOK = "signs-book.pdf"; // ספר התמרורים (מועתק בזמן הפריסה)
+const SIGNS_BOOK = "signs-book.pdf";          // ספר התמרורים (מועתק בזמן הפריסה)
+const VEHICLE_BOOK = "vehicle-knowledge.pdf";  // חוברת הכרת הרכב (מועתקת בזמן הפריסה)
 
 const $app = document.getElementById("app");
 const $user = document.getElementById("userbox");
@@ -13,6 +14,7 @@ const $user = document.getElementById("userbox");
 let Q = [];            // שאלות לסוג הרישיון הנבחר
 let QBY = new Map();   // id -> question
 let SIGN = new Map();  // sign id -> sign
+let VEH = { sections: [], questions: {} }; // חומר לימוד – הכרת הרכב
 let user = null;
 let timerHandle = null;
 
@@ -35,11 +37,9 @@ function stopTimer() { if (timerHandle) clearInterval(timerHandle); timerHandle 
 // ---------------------------------------------------------------- images
 function qImage(q) {
   if (!q.img) return "";
-  // תמונות השאלות נטענות מאתר משרד התחבורה; אם אינן זמינות – מציגים את התמרור מספר התמרורים
-  const fallback = q.signs && q.signs[q.c] && q.signs[q.c][0] && SIGN.get(q.signs[q.c][0]);
-  const fb = fallback ? fallback.img : "";
-  return `<img class="qimg" src="${esc(q.img)}" alt="תמונה לשאלה" referrerpolicy="no-referrer" loading="lazy"
-    data-fallback="${esc(fb)}" onerror="window.__imgFail(this)">`;
+  // התמונות שמורות באתר (qimg/); אם תמונה חסרה – נטען אותה מאתר משרד התחבורה
+  return `<img class="qimg" src="${esc(q.img)}" alt="תמונה לשאלה" referrerpolicy="no-referrer"
+    data-fallback="${esc(q.imgSrc || "")}" onerror="window.__imgFail(this)">`;
 }
 window.__imgFail = (img) => {
   const fb = img.dataset.fallback;
@@ -48,15 +48,32 @@ window.__imgFail = (img) => {
 };
 const signImg = (s, cls = "") => `<img class="${cls}" src="${esc(s.img)}" alt="תמרור ${esc(s.id)}">`;
 
+// סרטון: תמונה ממוזערת, והנגן של YouTube נטען רק בלחיצה
+const video = (v) => `<button class="video" data-yt="${esc(v.id)}" aria-label="ניגון: ${esc(v.title)}">
+  <img src="https://i.ytimg.com/vi/${esc(v.id)}/hqdefault.jpg" alt="" loading="lazy"><span class="play" aria-hidden="true">▶</span>
+  <span class="vt">${esc(v.title)}</span></button>`;
+function bindVideos(root) {
+  root.querySelectorAll("[data-yt]").forEach((b) => b.onclick = () => {
+    const f = document.createElement("iframe");
+    f.className = "video-frame"; f.allow = "autoplay; encrypted-media; picture-in-picture"; f.allowFullscreen = true;
+    f.src = `https://www.youtube-nocookie.com/embed/${b.dataset.yt}?autoplay=1&rel=0`;
+    f.title = b.getAttribute("aria-label");
+    b.replaceWith(f);
+  });
+}
+
 // ---------------------------------------------------------------- boot
 async function boot() {
   try {
-    const [qs, signs] = await Promise.all([
+    const [qs, signs, veh] = await Promise.all([
       fetch("data/questions.json").then((r) => r.json()),
       fetch("data/signs.json").then((r) => r.json()),
+      fetch("data/vehicle.json").then((r) => r.json()).catch(() => null),
     ]);
     signs.forEach((s) => SIGN.set(s.id, s));
-    Q = qs.filter((q) => q.lic.includes(CFG.LICENSE));
+    if (veh) VEH = veh;
+    // שאלות שהתמונה שלהן חסרה במאגר המקורי (broken) לא נכנסות למבחנים
+    Q = qs.filter((q) => q.lic.includes(CFG.LICENSE) && !q.broken);
     Q.forEach((q) => QBY.set(q.id, q));
   } catch (e) {
     $app.innerHTML = `<div class="card notice bad">שגיאה בטעינת מאגר השאלות. ודאו שהאתר רץ דרך שרת (ולא כקובץ מקומי).</div>`;
@@ -138,6 +155,7 @@ function renderPending(s) {
     <div style="font-size:2.4rem">⏳</div>
     <h2>החשבון ממתין לאישור</h2>
     <p class="muted">שלום ${esc(s.username)}, החשבון נוצר בהצלחה. אחרי שהמנהל יאשר אותו אפשר יהיה להתחיל לתרגל.</p>
+    ${s.setupError ? `<div class="notice bad small">${esc(s.setupError)}</div>` : ""}
     <div class="row" style="justify-content:center">
       <button class="btn btn-primary" id="retry">בדיקה חוזרת</button>
       <button class="btn" id="out">יציאה</button></div></div></div>`;
@@ -196,6 +214,20 @@ function renderHome() {
       </div>
     </section>
 
+    <section class="stack">
+      <h2>חומר לימוד</h2>
+      <div class="grid">
+        <button class="card topic-card" id="study-vehicle">
+          <div class="topic-ico">🎬</div><h3>הכרת הרכב: חומר וסרטונים</h3>
+          <div class="muted small">${VEH.sections.length} פרקים: צמיגים, בלמים, ABS, ESP, בדיקות לפני נסיעה ועוד</div>
+        </button>
+        <button class="card topic-card" id="study-signs">
+          <div class="topic-ico">🚸</div><h3>לוח התמרורים</h3>
+          <div class="muted small">${SIGN.size} תמרורים עם הפירוש הרשמי וחיפוש</div>
+        </button>
+      </div>
+    </section>
+
     <section class="card stack">
       <div class="row" style="justify-content:space-between"><h2>המבחנים שלי</h2>
         ${hist.length ? `<span class="muted small">${passes} מתוך ${hist.length} עברו</span>` : ""}</div>
@@ -209,6 +241,8 @@ function renderHome() {
     </section>
   </div>`;
   $app.querySelector("#start").onclick = confirmStart;
+  $app.querySelector("#study-vehicle").onclick = () => renderVehicleStudy();
+  $app.querySelector("#study-signs").onclick = renderSignsBrowser;
   $app.querySelectorAll("[data-topic]").forEach((b) => b.onclick = () => {
     if (b.disabled) return;
     const t = b.dataset.topic;
@@ -396,7 +430,7 @@ function renderResults(rec, fromHistory) {
   $app.querySelector("#again").onclick = confirmStart;
   $app.querySelector("#home").onclick = renderHome;
   $app.querySelectorAll("[data-practice]").forEach((b) => b.onclick = () => startPractice({ topic: b.dataset.practice }));
-  bindReveal($app);
+  bindReveal($app); bindVideos($app); bindStudyLinks($app);
   if (!fromHistory) window.scrollTo({ top: 0 });
 }
 
@@ -427,20 +461,90 @@ function signBox(s, kind, label) {
 }
 
 function studyBlock(q, chosen) {
-  const sg = (ai) => (ai !== null && q.signs && q.signs[ai] && q.signs[ai].length) ? q.signs[ai].map((id) => SIGN.get(id)).filter(Boolean) : [];
-  if (q.topic === "תמרורים" || q.signs) {
-    const right = sg(q.c), mine = sg(chosen);
-    if (right.length || mine.length) {
+  const ids = (ai) => (ai !== null && q.signs && q.signs[ai]) ? q.signs[ai] : [];
+  if (q.signAnswers) {
+    // התשובות הן תמרורים: מציגים את התמרור הנכון מול התמרור שנבחר
+    const right = SIGN.get(ids(q.c)[0]), mine = chosen !== null ? SIGN.get(ids(chosen)[0]) : null;
+    return `<div class="study"><h4>📖 מתוך לוח התמרורים הרשמי</h4><div class="compare">
+      ${right ? signBox(right, "right", "התמרור הנכון") : ""}${mine ? signBox(mine, "mine", "התמרור שבחרת") : ""}</div></div>`;
+  }
+  if (q.topic === "תמרורים") {
+    // qsign: התמרור שמופיע בשאלה (זוהה כשהטקסט והתמונה מסכימים)
+    const right = q.qsign ? SIGN.get(q.qsign) : null;
+    const mineId = ids(chosen).find((id) => id !== q.qsign);
+    const mine = mineId ? SIGN.get(mineId) : null;
+    if (right || mine) {
       return `<div class="study"><h4>📖 מתוך לוח התמרורים הרשמי</h4>
         <div class="compare">
-          ${right.length ? signBox(right[0], "right", q.signAnswers ? "התמרור הנכון" : "התמרור שבשאלה – ההגדרה הרשמית") : ""}
-          ${mine.length ? signBox(mine[0], "mine", "התשובה שבחרת היא ההגדרה של תמרור אחר") : ""}
+          ${right ? signBox(right, "right", "התמרור שבשאלה וההגדרה הרשמית שלו") : ""}
+          ${mine ? signBox(mine, "mine", "התשובה שבחרת היא ההגדרה של התמרור הזה") : ""}
         </div>
-        ${!mine.length && chosen !== null && !q.signAnswers ? `<p class="small muted" style="margin:10px 0 0">התשובה שבחרת אינה ההגדרה של התמרור שבשאלה.</p>` : ""}
+        ${!mine && chosen !== null ? `<p class="small muted" style="margin:10px 0 0">התשובה שבחרת אינה ההגדרה של התמרור שבשאלה.</p>` : ""}
       </div>`;
     }
   }
-  return relatedBlock(q);
+  const sec = VEH.questions[q.id] && VEH.sections.find((x) => x.id === VEH.questions[q.id]);
+  return (sec ? vehicleBlock(sec) : "") + relatedBlock(q);
+}
+
+function vehicleBlock(sec, full = false) {
+  return `<div class="study vehicle">
+    <h4>🎓 חומר לימוד: ${esc(sec.title)}</h4>
+    <ul class="points">${sec.points.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>
+    ${sec.videos.length ? `<div class="videos">${sec.videos.map(video).join("")}</div>` : ""}
+    <div class="row small" style="margin-top:10px">
+      <a class="link" href="${VEHICLE_BOOK}#page=${sec.page}" target="_blank" rel="noopener">קריאה בחוברת "הפעלת הרכב בבטחה", עמ' ${sec.page}</a>
+      ${full ? "" : `<button class="link" data-study="${esc(sec.id)}">לכל החומר בהכרת הרכב</button>`}
+    </div>
+  </div>`;
+}
+function bindStudyLinks(root) {
+  root.querySelectorAll("[data-study]").forEach((b) => b.onclick = () => renderVehicleStudy(b.dataset.study));
+}
+
+// ---------------------------------------------------------------- study pages
+function backBar(title) {
+  return `<div class="exam-head"><h2>${esc(title)}</h2><button class="btn" id="back">→ חזרה</button></div>`;
+}
+function renderVehicleStudy(focus) {
+  stopTimer();
+  $app.innerHTML = `${backBar("הכרת הרכב: חומר לימוד")}
+    <p class="muted" style="margin-top:0">מתוך החוברת ${esc(VEH.chapter || "")}.
+      <a class="link" href="${VEHICLE_BOOK}" target="_blank" rel="noopener">לחוברת המלאה (PDF)</a></p>
+    <div class="stack">${VEH.sections.map((sec) => `<details class="card topic-group" id="sec-${esc(sec.id)}" ${focus === sec.id || !focus ? "open" : ""}>
+      <summary><h3>${esc(sec.title)}</h3><span class="chev">▾</span></summary>${vehicleBlock(sec, true)}
+      <div class="row" style="margin-top:12px"><span class="muted small">${Object.values(VEH.questions).filter((x) => x === sec.id).length} שאלות במאגר בנושא הזה</span></div>
+    </details>`).join("")}</div>`;
+  $app.querySelector("#back").onclick = renderHome;
+  bindVideos($app);
+  if (focus) document.getElementById(`sec-${focus}`)?.scrollIntoView({ block: "start" });
+  else window.scrollTo({ top: 0 });
+}
+
+function renderSignsBrowser() {
+  stopTimer();
+  const all = [...SIGN.values()].filter((s) => !s.id.startsWith("ס"));
+  const groups = [["1", "אזהרה"], ["2", "הוראה"], ["3", "זכות קדימה"], ["4", "הגבלה ואיסור"], ["5", "תחבורה ציבורית"], ["6", "מודיעין"], ["7", "רמזורים"], ["8", "סימונים על הכביש"], ["9", "אתר עבודה"]];
+  $app.innerHTML = `${backBar("לוח התמרורים")}
+    <div class="field" style="margin-bottom:14px"><input id="sq" type="search" placeholder="חיפוש לפי פירוש או מספר תמרור…" aria-label="חיפוש תמרור"></div>
+    <div class="row" id="sgrp" style="margin-bottom:14px">${groups.map(([k, t]) => `<button class="chip" data-g="${k}">${t}</button>`).join("")}</div>
+    <div class="sign-grid" id="sres"></div>`;
+  $app.querySelector("#back").onclick = renderHome;
+  let grp = "";
+  const draw = () => {
+    const t = $app.querySelector("#sq").value.trim();
+    const list = all.filter((s) => (!grp || s.id[0] === grp) && (!t || s.id.includes(t) || s.meaning.includes(t)));
+    $app.querySelector("#sres").innerHTML = list.slice(0, 120).map((s) => `<div class="sign-box">${signImg(s)}
+      <b>תמרור ${esc(s.id)}</b><span class="meaning small">${esc(s.meaning)}</span></div>`).join("")
+      || `<p class="muted">לא נמצאו תמרורים</p>`;
+  };
+  $app.querySelector("#sq").oninput = draw;
+  $app.querySelectorAll("[data-g]").forEach((b) => b.onclick = () => {
+    grp = grp === b.dataset.g ? "" : b.dataset.g;
+    $app.querySelectorAll("[data-g]").forEach((x) => x.classList.toggle("ok", x.dataset.g === grp));
+    draw();
+  });
+  draw(); window.scrollTo({ top: 0 });
 }
 
 // ---------------------------------------------------------------- related questions (study aid)
@@ -517,7 +621,7 @@ function startPractice(opts) {
       fb.innerHTML = `<div class="notice ${ok ? "ok" : "bad"}" style="margin-top:16px">${ok ? "✓ נכון!" : "✗ לא נכון"}</div>
         ${ok ? "" : studyBlock(q, a)}
         <div class="qnav"><button class="btn btn-primary" id="nx">${i === list.length - 1 ? "סיום" : "הבאה ←"}</button></div>`;
-      bindReveal(fb);
+      bindReveal(fb); bindVideos(fb); bindStudyLinks(fb);
       fb.querySelector("#nx").onclick = () => { i++; draw(); window.scrollTo({ top: 0 }); };
     });
   };

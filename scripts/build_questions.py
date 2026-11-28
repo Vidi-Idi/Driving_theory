@@ -125,9 +125,14 @@ def main():
         topic = row[col["category"]]
         if topic not in TOPICS or correct is None or len(answers) != 4:
             problems.append((qid, topic, correct, len(answers)))
+            continue
         q = {"id": qid, "topic": topic, "q": qtext, "a": answers, "c": correct, "lic": lic}
-        if img:
+        if img and img.startswith("http"):
             q["img"] = img
+        elif re.search(r"מה פירוש התמרור|המצב שלפניך|בתמונה", qtext):
+            # the source file has a broken/missing image for this question -> unanswerable
+            q["broken"] = True
+            problems.append((qid, "missing image", img))
         ids = [as_sign_id(a, sign_ids) for a in answers]
         if all(ids):
             q["signAnswers"] = True        # answers are sign numbers -> show images
@@ -144,7 +149,7 @@ def main():
     with open(OUT, "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
     by_topic = collections.Counter(q["topic"] for q in out)
-    print(f"{len(out)} questions, problems: {len(problems)} {problems[:5]}")
+    print(f"{len(out)} questions, problems: {len(problems)} {problems[:8]}")
     print("by topic:", dict(by_topic))
     print("B license by topic:", dict(collections.Counter(q["topic"] for q in out if "B" in q["lic"])))
     sq = [q for q in out if q["topic"] == "תמרורים"]
