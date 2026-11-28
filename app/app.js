@@ -105,6 +105,20 @@ function bindVideos(root) {
   });
 }
 
+// ---------------------------------------------------------------- terms / disclaimer
+const TERMS = [
+  "האפליקציה היא כלי עזר לתרגול בלבד. היא פותחה באופן פרטי ואינה קשורה למשרד התחבורה, לרשות הרישוי, למשרד החינוך או לכל גוף רשמי אחר.",
+  "אין כל אחריות להצלחה במבחן התיאוריה או בכל מבחן אחר. הצלחה במבחנים לדוגמה אינה מבטיחה הצלחה במבחן האמיתי.",
+  "אין אחריות לנכונות, לשלמות או לעדכניות של השאלות, התשובות, ההסברים וחומרי הלימוד. חלק מהקישורים בין שאלות לחומר הלימוד נעשו באופן ממוחשב ועלולים להיות שגויים.",
+  "החוקים והמאגר עשויים להשתנות. במקרה של סתירה, הקובע הוא החומר הרשמי והעדכני של משרד התחבורה.",
+  "האפליקציה אינה מחליפה לימוד עם מורה נהיגה מוסמך. השימוש בה הוא על אחריות המשתמש בלבד.",
+];
+function showTerms() {
+  modal(`<h2>תנאי שימוש והסרת אחריות</h2>
+    <ul class="points small">${TERMS.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>`, [["הבנתי", "btn-primary", null]]);
+}
+document.getElementById("terms-link")?.addEventListener("click", showTerms);
+
 // ---------------------------------------------------------------- boot
 async function boot() {
   try {
@@ -170,6 +184,7 @@ function renderLogin(mode = "login", msg = "") {
       <input id="p" name="password" type="password" required minlength="6" dir="ltr" autocomplete="${isReg ? "new-password" : "current-password"}"></div>`}
     ${isReg ? `<div class="field"><label for="p2">אימות סיסמה</label>
       <input id="p2" type="password" required minlength="6" dir="ltr" autocomplete="new-password"></div>` : ""}
+    ${isReg ? `<p class="small muted" style="margin:0">בהרשמה אתם מאשרים שקראתם את <button type="button" class="link" id="terms-inline">תנאי השימוש והסרת האחריות</button>: האפליקציה היא כלי תרגול בלבד, בלי אחריות להצלחה במבחן או לנכונות התוכן.</p>` : ""}
     <button class="btn btn-primary btn-lg" type="submit">${local ? "התחלה" : isReg ? "הרשמה" : "כניסה"}</button>
     ${local ? "" : `<p class="small muted" style="text-align:center;margin:0">${isReg
       ? 'כבר רשומים? <button type="button" class="link" id="swap">לכניסה</button>'
@@ -178,6 +193,7 @@ function renderLogin(mode = "login", msg = "") {
   const f = $app.querySelector("#authform");
   const swap = $app.querySelector("#swap");
   if (swap) swap.onclick = () => renderLogin(isReg ? "login" : "register");
+  $app.querySelector("#terms-inline")?.addEventListener("click", showTerms);
   f.onsubmit = async (e) => {
     e.preventDefault();
     const u = f.querySelector("#u").value.trim().toLowerCase();
