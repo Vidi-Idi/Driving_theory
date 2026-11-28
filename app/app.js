@@ -154,13 +154,19 @@ function renderPending(s) {
   $app.innerHTML = `<div class="auth-wrap"><div class="card auth-card stack" style="text-align:center">
     <div style="font-size:2.4rem">⏳</div>
     <h2>החשבון ממתין לאישור</h2>
-    <p class="muted">שלום ${esc(s.username)}, החשבון נוצר בהצלחה. אחרי שהמנהל יאשר אותו אפשר יהיה להתחיל לתרגל.</p>
+    <p class="muted">שלום ${esc(s.username)}, החשבון נוצר בהצלחה. אחרי שהמנהל יאשר אותו אפשר יהיה להתחיל לתרגל.
+      הדף בודק לבד כל כמה שניות, אין צורך לרענן.</p>
     ${s.setupError ? `<div class="notice bad small">${esc(s.setupError)}</div>` : ""}
     <div class="row" style="justify-content:center">
       <button class="btn btn-primary" id="retry">בדיקה חוזרת</button>
       <button class="btn" id="out">יציאה</button></div></div></div>`;
   $app.querySelector("#retry").onclick = route;
   $app.querySelector("#out").onclick = async () => { await Auth.signOut(); route(); };
+  // בדיקה אוטומטית כל 20 שניות: ברגע שהמנהל מאשר, המשתמש נכנס לאפליקציה בלי לעשות כלום
+  timerHandle = setInterval(async () => {
+    const st = await Auth.current().catch(() => null);
+    if (!st || !st.pending) route();
+  }, 20000);
 }
 
 // ---------------------------------------------------------------- home
