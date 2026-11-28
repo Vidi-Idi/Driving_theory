@@ -22,8 +22,10 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - name: Add the signs book PDF to the site
-        run: cp "trafic signs.pdf" app/signs-book.pdf
+      - name: Add the study PDFs to the site
+        run: |
+          cp "trafic signs.pdf" app/signs-book.pdf
+          cp vehicle_knowledge.pdf app/vehicle-knowledge.pdf
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -9,6 +9,9 @@ create table if not exists public.profiles (
 
 alter table public.profiles enable row level security;
 
+-- בפרויקטים חדשים של Supabase אין הרשאות ברירת מחדל לטבלאות – חובה לתת קריאה למשתמשים מחוברים
+grant select on public.profiles to authenticated;
+
 -- כל משתמש רואה רק את השורה של עצמו. אין מדיניות update/insert/delete,
 -- כך שמשתמש לא יכול לאשר את עצמו. המנהל מאשר דרך Table Editor (עוקף RLS).
 drop policy if exists "read own profile" on public.profiles;

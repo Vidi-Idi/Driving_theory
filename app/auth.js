@@ -38,7 +38,8 @@ export const Auth = {
     this.domain = cfg.USERNAME_EMAIL_DOMAIN || this.domain;
     if (cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY) {
       await loadScript(SUPABASE_JS);
-      this.sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY);
+      const url = cfg.SUPABASE_URL.trim().replace(/\/(rest|auth)\/v1\/?$/, "").replace(/\/+$/, "");
+      this.sb = window.supabase.createClient(url, cfg.SUPABASE_ANON_KEY.trim());
       this.mode = "supabase";
     }
   },
@@ -54,7 +55,13 @@ export const Auth = {
     if (!session) return null;
     const { data: prof, error } = await this.sb.from("profiles").select("username, approved").eq("id", session.user.id).maybeSingle();
     const username = prof?.username || session.user.user_metadata?.username || session.user.email.split("@")[0];
-    if (error || !prof || !prof.approved) return { pending: true, username };
+    if (error) {
+      console.error("profiles:", error);
+      return { pending: true, username, setupError: /permission denied/i.test(error.message)
+        ? "חסרה הרשאה לטבלת profiles: יש להריץ ב-Supabase את supabase/setup.sql המעודכן"
+        : "שגיאה בבדיקת האישור: " + error.message };
+    }
+    if (!prof || !prof.approved) return { pending: true, username };
     return { id: session.user.id, username };
   },
 
