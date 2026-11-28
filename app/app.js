@@ -15,6 +15,7 @@ let Q = [];            // שאלות לסוג הרישיון הנבחר
 let QBY = new Map();   // id -> question
 let SIGN = new Map();  // sign id -> sign
 let VEH = { sections: [], questions: {} }; // חומר לימוד – הכרת הרכב
+let PAS = { sources: {}, chapters: [], passages: [], questions: {}, principles: null }; // חוברות חינוך תעבורתי
 let user = null;
 let timerHandle = null;
 
@@ -65,11 +66,13 @@ function bindVideos(root) {
 // ---------------------------------------------------------------- boot
 async function boot() {
   try {
-    const [qs, signs, veh] = await Promise.all([
+    const [qs, signs, veh, pas] = await Promise.all([
       fetch("data/questions.json").then((r) => r.json()),
       fetch("data/signs.json").then((r) => r.json()),
       fetch("data/vehicle.json").then((r) => r.json()).catch(() => null),
+      fetch("data/passages.json").then((r) => r.json()).catch(() => null),
     ]);
+    if (pas) PAS = pas;
     signs.forEach((s) => SIGN.set(s.id, s));
     if (veh) VEH = veh;
     // שאלות שהתמונה שלהן חסרה במאגר המקורי (broken) לא נכנסות למבחנים
@@ -154,13 +157,19 @@ function renderPending(s) {
   $app.innerHTML = `<div class="auth-wrap"><div class="card auth-card stack" style="text-align:center">
     <div style="font-size:2.4rem">⏳</div>
     <h2>החשבון ממתין לאישור</h2>
-    <p class="muted">שלום ${esc(s.username)}, החשבון נוצר בהצלחה. אחרי שהמנהל יאשר אותו אפשר יהיה להתחיל לתרגל.</p>
+    <p class="muted">שלום ${esc(s.username)}, החשבון נוצר בהצלחה. אחרי שהמנהל יאשר אותו אפשר יהיה להתחיל לתרגל.
+      הדף בודק לבד כל כמה שניות, אין צורך לרענן.</p>
     ${s.setupError ? `<div class="notice bad small">${esc(s.setupError)}</div>` : ""}
     <div class="row" style="justify-content:center">
       <button class="btn btn-primary" id="retry">בדיקה חוזרת</button>
       <button class="btn" id="out">יציאה</button></div></div></div>`;
   $app.querySelector("#retry").onclick = route;
   $app.querySelector("#out").onclick = async () => { await Auth.signOut(); route(); };
+  // בדיקה אוטומטית כל 20 שניות: ברגע שהמנהל מאשר, המשתמש נכנס לאפליקציה בלי לעשות כלום
+  timerHandle = setInterval(async () => {
+    const st = await Auth.current().catch(() => null);
+    if (!st || !st.pending) route();
+  }, 20000);
 }
 
 // ---------------------------------------------------------------- home
@@ -221,6 +230,14 @@ function renderHome() {
           <div class="topic-ico">🎬</div><h3>הכרת הרכב: חומר וסרטונים</h3>
           <div class="muted small">${VEH.sections.length} פרקים: צמיגים, בלמים, ABS, ESP, בדיקות לפני נסיעה ועוד</div>
         </button>
+        <button class="card topic-card" id="study-principles">
+          <div class="topic-ico">🦺</div><h3>עקרונות הנהיגה הבטיחותית</h3>
+          <div class="muted small">6 העקרונות שעליהם בנויות שאלות הבטיחות, עם סרטונים</div>
+        </button>
+        <button class="card topic-card" id="study-book">
+          <div class="topic-ico">📘</div><h3>חוברת חינוך תעבורתי</h3>
+          <div class="muted small">${PAS.chapters.length} פרקים: חוקי התנועה, צמתים, מהירות, נהיגת לילה ועוד</div>
+        </button>
         <button class="card topic-card" id="study-signs">
           <div class="topic-ico">🚸</div><h3>לוח התמרורים</h3>
           <div class="muted small">${SIGN.size} תמרורים עם הפירוש הרשמי וחיפוש</div>
@@ -243,6 +260,8 @@ function renderHome() {
   $app.querySelector("#start").onclick = confirmStart;
   $app.querySelector("#study-vehicle").onclick = () => renderVehicleStudy();
   $app.querySelector("#study-signs").onclick = renderSignsBrowser;
+  $app.querySelector("#study-principles").onclick = renderPrinciples;
+  $app.querySelector("#study-book").onclick = renderBook;
   $app.querySelectorAll("[data-topic]").forEach((b) => b.onclick = () => {
     if (b.disabled) return;
     const t = b.dataset.topic;
@@ -484,7 +503,19 @@ function studyBlock(q, chosen) {
     }
   }
   const sec = VEH.questions[q.id] && VEH.sections.find((x) => x.id === VEH.questions[q.id]);
-  return (sec ? vehicleBlock(sec) : "") + relatedBlock(q);
+  return (sec ? vehicleBlock(sec) : "") + passageBlock(q) + relatedBlock(q);
+}
+
+// קטע מתוך חוברות החינוך התעבורתי שמסביר את הכלל שבשאלה
+function passageBlock(q) {
+  const k = PAS.questions[q.id];
+  if (k === undefined) return "";
+  const p = PAS.passages[k], src = PAS.sources[p.s];
+  return `<div class="study passage">
+    <h4>📘 מתוך ${esc(src.title)}${p.ch ? ` · פרק "${esc(p.ch)}"` : ""}</h4>
+    <blockquote>${esc(p.t)}</blockquote>
+    <a class="link small" href="${esc(src.file)}#page=${p.p}" target="_blank" rel="noopener">להמשך הקריאה בחוברת, עמ' ${p.p}</a>
+  </div>`;
 }
 
 function vehicleBlock(sec, full = false) {
@@ -519,6 +550,31 @@ function renderVehicleStudy(focus) {
   bindVideos($app);
   if (focus) document.getElementById(`sec-${focus}`)?.scrollIntoView({ block: "start" });
   else window.scrollTo({ top: 0 });
+}
+
+function renderPrinciples() {
+  stopTimer();
+  const pr = PAS.principles, src = PAS.sources.safety;
+  $app.innerHTML = `${backBar(pr.title)}
+    <div class="card stack">
+      <ol class="points principles">${pr.points.map((t) => { const [h, ...r] = t.split(":"); return `<li><b>${esc(h)}:</b>${esc(r.join(":"))}</li>`; }).join("")}</ol>
+      <div class="videos">${pr.videos.map(video).join("")}</div>
+      <a class="link small" href="${esc(src.file)}#page=${pr.page}" target="_blank" rel="noopener">לפרק המלא בחוברת (PDF)</a>
+    </div>`;
+  $app.querySelector("#back").onclick = renderHome;
+  bindVideos($app); window.scrollTo({ top: 0 });
+}
+
+function renderBook() {
+  stopTimer();
+  const src = PAS.sources.golden;
+  $app.innerHTML = `${backBar("חוברת חינוך תעבורתי")}
+    <p class="muted" style="margin-top:0">${esc(src.title)}. החוברת מסכמת את חוקי התנועה ואת כללי הבטיחות לפי פרקים.
+      כשטועים בשאלה, מופיע מתחתיה הקטע המתאים מהחוברת (אם נמצא).</p>
+    <div class="grid">${PAS.chapters.map((c, i) => `<a class="card topic-card chapter" href="${esc(src.file)}#page=${c.page}" target="_blank" rel="noopener">
+      <span class="chip">פרק ${i + 1}</span><h3>${esc(c.title)}</h3><span class="muted small">עמ' ${c.page} ←</span></a>`).join("")}</div>`;
+  $app.querySelector("#back").onclick = renderHome;
+  window.scrollTo({ top: 0 });
 }
 
 function renderSignsBrowser() {
