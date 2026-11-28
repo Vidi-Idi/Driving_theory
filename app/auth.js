@@ -83,6 +83,24 @@ export const Auth = {
     if (error) throw heb(error);
   },
 
+  // ---- התקדמות המשתמש בשרת (כדי לראות אותה מכל מכשיר) ----
+  // מחזיר {history, fixed, exam} או null (במצב מקומי / אם אין חיבור)
+  async loadData(userId) {
+    if (this.mode === "local") return null;
+    const { data, error } = await this.sb.from("user_data").select("history, fixed, exam").eq("user_id", userId).maybeSingle();
+    if (error) { console.warn("user_data load:", error.message); return null; }
+    return data || { history: [], fixed: [], exam: null };
+  },
+
+  async saveData(userId, d) {
+    if (this.mode === "local") return true;
+    const { error } = await this.sb.from("user_data").upsert({
+      user_id: userId, history: d.history, fixed: d.fixed, exam: d.exam, updated_at: new Date().toISOString(),
+    });
+    if (error) { console.warn("user_data save:", error.message); return false; }
+    return true;
+  },
+
   async signOut() {
     if (this.mode === "local") { try { localStorage.removeItem("dt.localUser"); } catch { /* ignore */ } return; }
     await this.sb.auth.signOut();

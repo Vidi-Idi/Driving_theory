@@ -32,3 +32,24 @@ drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
+
+-- ---------------------------------------------------------------
+-- התקדמות המשתמשים (היסטוריית מבחנים, טעויות שתוקנו, מבחן פעיל),
+-- כדי שכל משתמש יראה את ההתקדמות שלו מכל מכשיר.
+create table if not exists public.user_data (
+  user_id    uuid primary key references auth.users (id) on delete cascade,
+  history    jsonb not null default '[]',
+  fixed      jsonb not null default '[]',
+  exam       jsonb,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.user_data enable row level security;
+grant select, insert, update on public.user_data to authenticated;
+
+-- כל משתמש מאושר ניגש רק לשורה שלו
+drop policy if exists "own data" on public.user_data;
+create policy "own data" on public.user_data
+  for all
+  using (auth.uid() = user_id and exists (select 1 from public.profiles p where p.id = auth.uid() and p.approved))
+  with check (auth.uid() = user_id and exists (select 1 from public.profiles p where p.id = auth.uid() and p.approved));

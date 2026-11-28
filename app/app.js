@@ -30,6 +30,48 @@ const store = {
 };
 const keyExam = () => `dt.exam.${user.id}`;
 const keyHist = () => `dt.history.${user.id}`;
+const keyFixed = () => `dt.fixed.${user.id}`;
+
+// ---------------------------------------------------------------- sync with the server
+// ההתקדמות נשמרת בדפדפן וגם ב-Supabase, כדי שהמשתמש יראה אותה מכל מכשיר.
+// בכל סנכרון ממזגים: מבחנים לפי זמן ההתחלה, טעויות שתוקנו – איחוד, מבחן פעיל – אם עוד לא הסתיים.
+const localData = () => ({ history: store.get(keyHist(), []), fixed: store.get(keyFixed(), []), exam: store.get(keyExam(), null) });
+function mergeData(a, b) {
+  const byStart = new Map();
+  [...(a.history || []), ...(b.history || [])].forEach((r) => byStart.set(r.startedAt, r));
+  const history = [...byStart.values()].sort((x, y) => x.startedAt - y.startedAt);
+  const fixed = [...new Set([...(a.fixed || []), ...(b.fixed || [])])];
+  const done = new Set(history.map((r) => r.startedAt));
+  const exams = [a.exam, b.exam].filter((e) => e && !done.has(e.startedAt)).sort((x, y) => y.startedAt - x.startedAt);
+  let exam = exams[0] || null;
+  const twin = exams.find((e) => e !== exam && e.startedAt === exam?.startedAt);
+  if (twin) exam = { ...exam, answers: { ...twin.answers, ...exam.answers } }; // אותו מבחן בשני מכשירים
+  return { history, fixed, exam };
+}
+function applyLocal(d) {
+  store.set(keyHist(), d.history); store.set(keyFixed(), d.fixed);
+  if (d.exam) store.set(keyExam(), d.exam); else store.del(keyExam());
+}
+async function syncPull() {
+  const remote = await Auth.loadData(user.id).catch(() => null);
+  if (remote) applyLocal(mergeData(localData(), remote));
+}
+let pushTimer = null, pushChain = Promise.resolve();
+function syncPush(delay = 1200) {
+  if (Auth.mode === "local" || !user) return;
+  const uid = user.id;
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(() => {
+    pushChain = pushChain.then(async () => {
+      if (!user || user.id !== uid) return;
+      const remote = await Auth.loadData(uid).catch(() => null);
+      const merged = remote ? mergeData(localData(), remote) : localData();
+      applyLocal(merged);
+      await Auth.saveData(uid, merged);
+    }).catch((e) => console.warn("sync:", e));
+  }, delay);
+}
+document.addEventListener("visibilitychange", () => { if (document.hidden && pushTimer) syncPush(0); });
 const fmtTime = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; };
 const fmtDate = (t) => new Date(t).toLocaleString("he-IL", { day: "numeric", month: "numeric", year: "2-digit", hour: "2-digit", minute: "2-digit" });
 
@@ -93,6 +135,8 @@ async function route() {
   if (s.pending) { user = null; renderUserbox(); return renderPending(s); }
   user = s;
   renderUserbox();
+  $app.innerHTML = `<div class="loading">טוען את ההתקדמות שלך…</div>`;
+  await syncPull();
   const exam = store.get(keyExam());
   if (exam) return renderExam(exam); // בחינה פעילה – השעון ממשיך לרוץ גם אחרי רענון
   renderHome();
@@ -309,6 +353,7 @@ function startExam() {
     current: 0, startedAt: now, endAt: now + CFG.EXAM_MINUTES * 60 * 1000,
   };
   store.set(keyExam(), exam);
+  syncPush(0);
   renderExam(exam);
 }
 
@@ -316,7 +361,7 @@ function renderExam(exam) {
   stopTimer();
   if (Date.now() >= exam.endAt) return finishExam(exam, true);
   window.onbeforeunload = (e) => { e.preventDefault(); e.returnValue = ""; };
-  const save = () => store.set(keyExam(), exam);
+  const save = () => { store.set(keyExam(), exam); syncPush(); };
 
   const draw = () => {
     const i = exam.current, q = QBY.get(exam.ids[i]), order = exam.orders[i];
@@ -399,6 +444,7 @@ function finishExam(exam, timeout) {
   };
   const hist = store.get(keyHist(), []); hist.push(rec); store.set(keyHist(), hist);
   store.del(keyExam());
+  syncPush(0);
   renderResults(rec, false);
 }
 
@@ -412,6 +458,54 @@ function ring(correct, total, passed) {
       stroke-dasharray="${c * frac} ${c}"/></svg><div class="num">${correct}/${total}</div></div>`;
 }
 
+// משפטי עידוד אחרי מעבר מבחן ({name} = שם המשתמש)
+const CHEERS = [
+  "{name}, אין אלופים כמוכם! 🏆",
+  "כל הכבוד {name}! עבודה מצוינת 👏",
+  "{name}, עברתם בגדול! ממשיכים ככה 💪",
+  "וואו {name}, איזה כיף לראות את זה! 🌟",
+  "{name}, אתם בדרך הבטוחה לרישיון! 🚗",
+  "{name}, התרגול משתלם, כל הכבוד! ✨",
+];
+const READY_MSG = "אתם מוכנים למבחן האמיתי, בהצלחה!!";
+const READY_STREAK = 3;
+
+// כמה מבחנים ברציפות עברו עד המבחן הזה (כולל)
+function passStreak(rec) {
+  const hist = store.get(keyHist(), []);
+  const upto = hist.filter((r) => r.startedAt <= rec.startedAt).sort((a, b) => a.startedAt - b.startedAt);
+  let n = 0;
+  for (let i = upto.length - 1; i >= 0 && upto[i].passed; i--) n++;
+  return n;
+}
+
+function cheerBlock(rec) {
+  if (!rec.passed) return "";
+  const name = user?.username || "";
+  const streak = passStreak(rec);
+  // אותו משפט לאותו מבחן (גם כשחוזרים אליו מההיסטוריה)
+  const line = CHEERS[Math.abs(Math.floor(rec.startedAt / 1000)) % CHEERS.length].replace("{name}", name);
+  return `<div class="cheer">${esc(line)}</div>
+    ${streak >= READY_STREAK ? `<div class="ready">🎯 ${streak} מבחנים ברציפות! ${esc(READY_MSG)}</div>` : ""}`;
+}
+
+function confetti() {
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  const box = document.createElement("div"); box.className = "confetti"; box.setAttribute("aria-hidden", "true");
+  const colors = ["#ffc23d", "#2346d8", "#16865a", "#d43a3a", "#6d8bff"];
+  for (let i = 0; i < 90; i++) {
+    const c = document.createElement("i");
+    c.style.left = Math.random() * 100 + "%";
+    c.style.background = colors[i % colors.length];
+    c.style.animationDelay = Math.random() * 0.6 + "s";
+    c.style.animationDuration = 1.8 + Math.random() * 1.4 + "s";
+    c.style.transform = `rotate(${Math.random() * 360}deg)`;
+    box.appendChild(c);
+  }
+  document.body.appendChild(box);
+  setTimeout(() => box.remove(), 4000);
+}
+
 function renderResults(rec, fromHistory) {
   stopTimer();
   const wrong = rec.items.filter((it) => it.chosen !== QBY.get(it.id)?.c);
@@ -422,6 +516,7 @@ function renderResults(rec, fromHistory) {
   <div class="stack">
     <section class="verdict ${rec.passed ? "pass" : "fail"}">
       <div class="big">${rec.passed ? "עברת את המבחן! 🎉" : "לא עברת הפעם"}</div>
+      ${cheerBlock(rec)}
       ${ring(rec.correct, rec.total, rec.passed)}
       <p style="margin:0">${rec.correct} תשובות נכונות מתוך ${rec.total} · ${wrong.length} טעויות
         (מותר עד ${rec.total - CFG.PASS_MIN_CORRECT})</p>
@@ -450,7 +545,7 @@ function renderResults(rec, fromHistory) {
   $app.querySelector("#home").onclick = renderHome;
   $app.querySelectorAll("[data-practice]").forEach((b) => b.onclick = () => startPractice({ topic: b.dataset.practice }));
   bindReveal($app); bindVideos($app); bindStudyLinks($app);
-  if (!fromHistory) window.scrollTo({ top: 0 });
+  if (!fromHistory) { window.scrollTo({ top: 0 }); if (rec.passed) confetti(); }
 }
 
 function bindReveal(root) {
@@ -632,7 +727,7 @@ function relatedBlock(q) {
 function mistakeIds() {
   if (!user) return [];
   const hist = store.get(keyHist(), []);
-  const fixed = new Set(store.get(`dt.fixed.${user.id}`, []));
+  const fixed = new Set(store.get(keyFixed(), []));
   const ids = new Set();
   for (const r of hist) for (const it of r.items) { const q = QBY.get(it.id); if (q && it.chosen !== q.c && !fixed.has(it.id)) ids.add(it.id); }
   return [...ids];
@@ -668,7 +763,7 @@ function startPractice(opts) {
     $app.querySelectorAll(".opt").forEach((b) => b.onclick = () => {
       const a = +b.dataset.a, ok = a === q.c;
       if (ok) right++;
-      if (ok && opts.mistakes) { const k = `dt.fixed.${user.id}`; store.set(k, [...new Set([...store.get(k, []), q.id])]); }
+      if (ok && opts.mistakes) { store.set(keyFixed(), [...new Set([...store.get(keyFixed(), []), q.id])]); syncPush(); }
       $app.querySelectorAll(".opt").forEach((o) => {
         o.disabled = true; const v = +o.dataset.a;
         if (v === q.c) o.classList.add("correct"); else if (v === a) o.classList.add("wrong");
